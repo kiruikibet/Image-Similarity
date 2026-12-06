@@ -1,4 +1,4 @@
-# Image Similarity
+﻿# Image Similarity
 ### AI-Powered Image Similarity and Cross-Platform Fraud Detection System for E-Commerce Security
 
 [![Python](https://img.shields.io/badge/Python-3.12+-blue.svg)](https://www.python.org/)
@@ -19,25 +19,41 @@
 
 ---
 
-## 1. Project Overview
+## 1. What Image Similarity Does
 
-Online marketplaces face persistent visual listing fraud: sellers steal product photography from legitimate vendors, create near-duplicate images by cropping, compressing, or watermarking originals to defeat simple hash checks, pair misleading descriptions with unrelated images, and migrate banned listings across platforms to evade per-platform enforcement.
+**Image Similarity** is an independent, AI-powered, cross-platform fraud detection and product listing verification service. It helps online marketplaces identify suspicious listings, misleading product descriptions, suspicious seller behaviour, reused images, possible image manipulation, and related fraudulent activity across all participating platforms.
 
-**Image Similarity** is a multi-layered fraud detection and cross-platform intelligence service that evaluates product listings through an **explainable multi-signal AI pipeline**. Rather than making automated bans, it produces a composite risk score, a risk tier, and structured diagnostic evidence that empower human moderators to make informed decisions.
-
-The system is designed as a shared service: multiple independent e-commerce platforms (WooCommerce stores, demonstration marketplaces) each register as participants. When a moderator on one platform confirms a fraudulent image, that image's fingerprint is added to a shared intelligence repository so that all participating platforms can detect the same image on future submissions — without exposing any customer or seller PII.
+Image Similarity operates as an **external intelligence and verification service**. It does not replace a marketplace's existing listing system, authentication infrastructure, payment processing, or moderation team. A participating marketplace submits product listings to Image Similarity. Image Similarity analyses them using six AI-powered capabilities and returns structured, evidence-based findings. The marketplace retains full responsibility for moderation decisions and enforcement actions.
 
 ---
 
-## 2. Project Objectives
+## 2. Six Core Capabilities
 
-1. Build an AI pipeline that detects visually similar and near-duplicate product images across participating platforms using perceptual hashing (pHash / dHash), deep feature embeddings (ResNet-50, CLIP), and approximate nearest-neighbour vector search (FAISS).
-2. Detect image-text semantic mismatches using CLIP cross-modal embeddings to flag listings where the product title and description do not match the uploaded image.
-3. Identify anomalous seller behaviour through listing velocity analysis, price Z-score outlier detection, and cross-account image reuse detection.
-4. Aggregate all five signals into an explainable, weighted composite risk score with human-readable evidence records.
-5. Provide a cross-platform shared fraud intelligence repository that stores confirmed fraud image fingerprints (no PII) and enables instant detection of migrated fraudulent listings.
+| # | Capability | Role | Signal Weight |
+|---|---|---|---|
+| **CAP 1** | **Image-to-Description Verification** | ★ **PRIMARY** — compares written claims against images, produces per-attribute verdicts (CONSISTENT / CONTRADICTED / NOT_VISIBLE / UNCERTAIN) | 0.30 |
+| CAP 2 | Product Identification and Recognition | Identifies product category and model from images | 0.15 |
+| CAP 3 | Seller and Listing Behaviour Analysis | Listing velocity, price anomalies, cross-account image reuse | 0.15 |
+| CAP 4 | Image-to-Image Comparison | pHash + ResNet-50 FAISS similarity search | 0.20 |
+| CAP 5 | Image Authenticity and Manipulation | EXIF metadata analysis + Error Level Analysis | 0.10 |
+| CAP 6 | Cross-Platform Fraud Intelligence | Shared fingerprint repository across participating platforms | 0.10 |
+
+**CAP 1 is the primary detection function.** CAP 4 (image similarity) is an additional function that supports, not replaces, description verification. For the full capability specification, see [docs/capabilities.md](docs/capabilities.md).
+
+All six signals feed the **Central Risk Assessment Engine**, which produces a composite risk score, risk tier, recommendation, and a structured moderator evidence report.
+
+---
+
+## 3. Project Objectives
+
+1. Build CAP 1 — verify listing claims against submitted images and generate per-attribute verdicts with explanations, confidence scores, and bounding-box image regions.
+2. Build CAP 4 — detect visually similar and near-duplicate product images using pHash, dHash, ResNet-50 embeddings, and FAISS.
+3. Build CAP 3 — identify anomalous seller behaviour through velocity, price anomaly, and cross-account image reuse.
+4. Build CAP 6 — maintain a cross-platform shared fraud intelligence repository storing confirmed fraud fingerprints (no PII).
+5. Aggregate all six signals into an explainable, weighted composite risk score with human-readable evidence records.
 6. Expose the entire system as a versioned REST API consumed by a WooCommerce plugin, a demonstration marketplace, and a React moderator dashboard.
-7. Evaluate system performance against defined academic benchmarks (Precision ≥ 99%, Recall ≥ 88%, ROC-AUC ≥ 0.90) using a systematic image perturbation methodology.
+7. Evaluate system performance against defined academic benchmarks using a systematic image perturbation and attribute-labelling methodology.
+8. Enforce one-year automatic deletion of all original image files, while retaining extracted fingerprints and embeddings indefinitely.
 
 ---
 
@@ -59,7 +75,7 @@ The system is designed as a shared service: multiple independent e-commerce plat
 | Technology | Version | Role |
 |---|---|---|
 | PyTorch | 2.2+ | ResNet-50 and CLIP model execution |
-| FAISS | 1.7+ | Exact vector similarity search (IndexFlatIP) |
+| FAISS | 1.7+ | Exact vector similarity search (`IndexIDMap2(IndexFlatIP(2048))`) |
 | ImageHash | 4.3+ | pHash and dHash fingerprinting |
 | OpenCV | 4.9+ | Image preprocessing and ELA |
 | Pillow | 10.x+ | Image I/O and EXIF parsing |
@@ -113,9 +129,10 @@ The system is a **modular monolithic Django application with asynchronous AI bac
                         │ Celery .delay()
 ┌───────────────────────▼─────────────────────────────────────────┐
 │  Background AI Processing (Celery Workers via Redis)            │
-│  pHash · dHash · ResNet-50 Embeddings · CLIP · FAISS Search     │
-│  ELA Forensics · Image-Text Consistency · Seller Behaviour      │
-│  Risk Aggregation (5-signal weighted score) · Evidence Builder  │
+│  ★ CAP 1: Description Verification (PRIMARY) · CAP 2: Product  │
+│  ID · CAP 3: Seller Behaviour · CAP 4: pHash/ResNet/FAISS      │
+│  CAP 5: ELA Forensics · CAP 6: Shared Intelligence            │
+│  Risk Aggregation (6-signal weighted score) · Evidence Builder │
 └───────────────────────┬─────────────────────────────────────────┘
                         │
 ┌───────────────────────▼─────────────────────────────────────────┐
@@ -147,12 +164,15 @@ Image-Similarity/
 ├── .env.example                       # Required environment variable names (no values)
 │
 ├── docs/                              # Technical specifications (all implementation-ready)
+│   ├── capabilities.md                # ★ Six core capabilities, one-year deletion policy, implementation status
+│   ├── integration-guide.md           # Third-party marketplace integration guide
 │   ├── architecture.md                # Modular monolith design, component diagrams, security
-│   ├── database-schema.md             # ERD, 12 tables, indexes, constraints, data dictionary
-│   ├── api-specification.md           # REST API v1 — all endpoints, auth, payloads, errors
-│   ├── dataflow-diagrams.md           # Level 0 / Level 1 DFDs and 9 process diagrams
-│   ├── evaluation-metrics.md          # Benchmarks, methodology, perturbation matrix
-│   └── project-plan.md                # 50-day roadmap with deliverables and acceptance criteria
+│   ├── database-schema.md             # ERD, 16 tables, indexes, constraints, one-year deletion columns
+│   ├── api-specification.md           # REST API v1 — all endpoints, auth, six-capability evidence format
+│   ├── dataflow-diagrams.md           # Level 0 / Level 1 DFDs with CAP 1 as primary process
+│   ├── evaluation-metrics.md          # Benchmarks, CAP 1 attribute evaluation, perturbation matrix
+│   ├── project-plan.md                # 50-day roadmap with deliverables and acceptance criteria
+│   └── requirements-traceability.md   # 59 requirements traced to components, milestones, tests
 │
 ├── backend/                           # Django REST API + Celery worker
 │   ├── config/                        # Django project settings, URL root, Celery config
@@ -194,7 +214,7 @@ Image-Similarity/
 │
 ├── plugin/
 │   └── woocommerce/                   # WordPress / WooCommerce PHP plugin
-│       ├── nexora-woocommerce.php     # Plugin entry point, hooks, settings
+│       ├── Image Similarity-woocommerce.php     # Plugin entry point, hooks, settings
 │       └── admin/
 │           └── settings-page.php
 │
@@ -224,12 +244,15 @@ Image-Similarity/
 
 | Document | Contents |
 |---|---|
-| [docs/architecture.md](docs/architecture.md) | Modular monolith design, all 13 component descriptions, 5 Mermaid diagrams, security design, technology rationale |
-| [docs/database-schema.md](docs/database-schema.md) | ERD, 12 table definitions with types/constraints/indexes, FAISS ID mapping, migration notes |
-| [docs/api-specification.md](docs/api-specification.md) | All REST endpoints, dual auth mechanisms, request/response payloads, rate limits, permission matrix |
-| [docs/dataflow-diagrams.md](docs/dataflow-diagrams.md) | Context diagram, Level 1 DFD, 9 detailed process diagrams, data store catalogue |
-| [docs/evaluation-metrics.md](docs/evaluation-metrics.md) | Target metrics, math formulations, perturbation test matrix, evaluation methodology per component |
+| [docs/capabilities.md](docs/capabilities.md) | **Six core capabilities** — full specification for CAP 1–6, one-year image deletion policy, implementation status, risk assessment engine |
+| [docs/integration-guide.md](docs/integration-guide.md) | **Third-party marketplace integration guide** — registration, authentication, submission, webhooks, evidence retrieval, moderator reporting, error handling |
+| [docs/architecture.md](docs/architecture.md) | Modular monolith design, all component descriptions, Mermaid diagrams, FAISS concurrency, operational requirements |
+| [docs/database-schema.md](docs/database-schema.md) | ERD, 16 table definitions with types/constraints/indexes, one-year deletion columns, FAISS ID mapping |
+| [docs/api-specification.md](docs/api-specification.md) | All REST endpoints, dual auth mechanisms, six-capability evidence format, webhook signing, SSRF protection |
+| [docs/dataflow-diagrams.md](docs/dataflow-diagrams.md) | Context diagram, Level 1 DFD (10 processes, 11 data stores), process diagrams including CAP 1 as primary |
+| [docs/evaluation-metrics.md](docs/evaluation-metrics.md) | Target metrics for all six capabilities, perturbation matrix, CAP 1 attribute verdict evaluation protocol |
 | [docs/project-plan.md](docs/project-plan.md) | 50-day roadmap, 5 milestone gates, daily tasks with deliverables and acceptance criteria |
+| [docs/requirements-traceability.md](docs/requirements-traceability.md) | 59 requirements (FR/NFR/SEC/AI/AE/OP) each traced to architecture, DB entities, API endpoint, milestone, and verification |
 
 ---
 
@@ -272,7 +295,7 @@ cp .env.example .env
 docker compose up --build
 ```
 
-This starts: `postgres`, `redis`, `minio`, `django` (with Gunicorn), `celery-worker`, `celery-beat`, and `nginx`.
+This starts 8 services: `postgres`, `redis`, `object-store` (MinIO, pinned digest), `django` (Gunicorn), `celery-worker` (queues: ai_processing + maintenance), `celery-index-writer` (queue: index_write, concurrency=1), `celery-beat`, and `nginx`.
 
 ### Step 4 — Apply database migrations
 ```bash
@@ -313,7 +336,7 @@ npm run dev
 |---|---|---|
 | **Gate 1** | Week 2 | Running Django project, all migrations applied, JWT + API-key auth working, Celery workers connecting to Redis |
 | **Gate 2** | Week 4 | Image upload pipeline end-to-end; pHash + dHash computed by worker; FAISS index populated and queryable |
-| **Gate 3** | Week 6 | All five AI signal modules producing scores; risk aggregation writing complete `RiskAssessment` and `Evidence` to PostgreSQL |
+| **Gate 3** | Week 6 | All six AI signal modules producing scores; risk aggregation writing complete `RiskAssessment` and `Evidence` to PostgreSQL |
 | **Gate 4** | Week 8 | React dashboard loading moderation queue; WooCommerce plugin triggering submissions; demo store operating as independent platform |
 | **Gate 5** | Week 10 | Evaluation dataset assembled and evaluated; benchmark metrics on held-out test set; all documentation finalised |
 
@@ -321,23 +344,27 @@ npm run dev
 
 ## 10. AI Detection Pipeline Summary
 
-| Signal | Technology | Weight |
-|---|---|---|
-| **Visual Similarity** | pHash (Hamming ≤ τ) + ResNet-50 FAISS cosine similarity | 0.35 |
-| **Shared Fraud Intelligence** | pHash lookup in `fraud_intel_records` repository | 0.25 |
-| **Seller Behaviour** | Listing velocity + price Z-score + cross-account image reuse | 0.15 |
-| **Image-Text Consistency** | CLIP cross-modal cosine similarity (image vs. title + description) | 0.15 |
-| **Image Forensics** | EXIF software tag analysis + Error Level Analysis (ELA) | 0.10 |
+| Signal | Capability | Technology | Weight |
+|---|---|---|---|
+| **Description Verification** | ★ **CAP 1 PRIMARY** | CLIP zero-shot / VLM per-attribute verification | 0.30 |
+| **Image Similarity** | CAP 4 | pHash + ResNet-50 FAISS `IndexIDMap2(IndexFlatIP(2048))` | 0.20 |
+| **Product Identification** | CAP 2 | ResNet-50 + CLIP classification | 0.15 |
+| **Seller Behaviour** | CAP 3 | Velocity + price Z-score + cross-account reuse | 0.15 |
+| **Image Forensics** | CAP 5 | EXIF software tag + ELA anomaly | 0.10 |
+| **Shared Intelligence** | CAP 6 | pHash lookup in `fraud_intel_records` repository | 0.10 |
 
-Risk tiers: **LOW** (< 35) · **MEDIUM** (35–69) · **HIGH** (≥ 70)  
-All risk scores are weighted indicators, not fraud probabilities. Human moderator review is required before any action is taken on a listing.
+Risk tiers: **LOW** (< 35) · **MEDIUM** (35–69) · **HIGH** (≥ 70, review) · **AUTO_HOLD** (≥ 85)  
+All risk scores are weighted indicators, not fraud probabilities. Human moderator review is required before any action is taken. Image Similarity must never automatically ban sellers or declare them fraudulent.
+
+**One-year image retention:** All original image files are automatically deleted one year after upload. Extracted fingerprints and embeddings are retained independently for future comparisons.
 
 ---
 
 ## 11. Security & Privacy
 
 - API keys are generated from 256 bits of entropy and stored only as HMAC-SHA256 digests. The raw key is returned once and never stored.
-- JWT access tokens expire after 15 minutes; refresh tokens expire after 7 days.
+- **Webhook signing uses a separate secret** (`ims_whs_` prefixed) stored encrypted at rest. The inbound API key digest cannot be used for outbound signing — it is irrecoverable by design.
+- JWT access tokens expire after 15 minutes and are stored in application memory only. Refresh tokens (7-day expiry) are stored in `Secure; HttpOnly; SameSite=Strict` cookies — never in `localStorage`.
 - All image uploads are validated by magic bytes (not file extension), capped at 10 MB, and stored with UUID-keyed object paths in MinIO.
 - The shared fraud intelligence repository contains no seller name, email, IP address, or buyer data.
 - The system is designed in consideration of the **Kenya Data Protection Act 2019**: seller contact information is stored only within the originating platform's data scope and is never shared across platforms.
@@ -349,16 +376,17 @@ For the complete security design, see Section 11 of [docs/architecture.md](docs/
 
 ## 12. Academic Evaluation Targets
 
-| Metric | Target |
-|---|---|
-| Exact Duplicate Precision | ≥ 99.0% |
-| Near-Duplicate Recall (Transformed) | ≥ 88.0% |
-| Image-Text Consistency F1 | ≥ 82.0% |
-| Overall ROC-AUC | ≥ 0.90 |
-| False Positive Rate | ≤ 5.0% |
-| False Negative Rate | ≤ 10.0% |
-| API Submission Latency P50 | < 500 ms |
-| Background AI Processing Latency | < 60 s per listing |
+| Metric | Target | Capability |
+|---|---|---|
+| CAP 1 Description Verification F1 | ≥ 80.0% | CAP 1 (primary) |
+| Exact Duplicate Precision | ≥ 99.0% | CAP 4 |
+| Near-Duplicate Recall (Transformed) | ≥ 88.0% | CAP 4 |
+| Image-Text Consistency F1 | ≥ 82.0% | CAP 1 prototype |
+| Overall ROC-AUC | ≥ 0.90 | All six signals |
+| False Positive Rate | ≤ 5.0% | All six signals |
+| False Negative Rate | ≤ 10.0% | All six signals |
+| API Submission Latency P50 | < 500 ms | Infrastructure |
+| Background AI Processing Latency | < 60 s per listing | Infrastructure |
 
 > These are design targets. No benchmarks have been run. All reported results will come from the held-out evaluation dataset using the protocol defined in [docs/evaluation-metrics.md](docs/evaluation-metrics.md).
 

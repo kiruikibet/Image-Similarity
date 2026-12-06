@@ -1,4 +1,4 @@
-# Project Plan & 50-Day Engineering Roadmap
+﻿# Project Plan & 50-Day Engineering Roadmap
 
 **Project:** Image Similarity — AI-Powered Image Similarity and Cross-Platform Fraud Detection System for E-Commerce Security  
 **Author:** Emmanuel Kibet (P01/0339/2023)  
@@ -30,7 +30,7 @@ The five phases map to the following concerns:
 |---|---|---|---|
 | **Gate 1** | Week 2, Day 10 | Running Django project, all database migrations applied, JWT and API-key authentication working, Celery workers connecting to Redis | `python manage.py check` clean; all auth tests pass; Celery worker starts and receives a test task |
 | **Gate 2** | Week 4, Day 20 | Image upload pipeline working end-to-end; pHash + dHash computed by worker; FAISS index updated with ResNet-50 embeddings | Worker computes pHash and stores in DB; FAISS index survives restart; similarity query returns results |
-| **Gate 3** | Week 6, Day 30 | All five AI signal modules producing normalised scores; risk aggregation writing `RiskAssessment` and `Evidence` to PostgreSQL | Manual test listing produces a completed `RiskAssessment` with all five `signal_scores` populated |
+| **Gate 3** | Week 6, Day 30 | All six AI signal modules producing scores; risk aggregation writing complete `RiskAssessment` and `Evidence` to PostgreSQL | Manual test listing produces a completed `RiskAssessment` with all six `signal_scores` populated |
 | **Gate 4** | Week 8, Day 40 | React moderator dashboard loading and displaying the moderation queue; WooCommerce plugin triggering API submission; demo store operating as an independent platform | Moderator can review a flagged listing and submit a decision through the UI |
 | **Gate 5** | Week 10, Day 50 | Evaluation dataset assembled and evaluated; benchmark metrics computed on held-out test set; all documentation finalised | `evaluate.py` runs without errors; metrics table populated; final project documentation complete |
 
@@ -76,8 +76,10 @@ The five phases map to the following concerns:
 **Deliverable:** `backend/config/settings/`, `backend/config/celery.py`, `backend/manage.py`. Django project starts with `python manage.py check` returning zero errors.
 
 **Acceptance criteria:**
-- `python manage.py check --deploy` (development settings) exits 0.
+- `python manage.py check` exits 0 (development settings).
+- `python manage.py check --deploy` exits 0 when run with **production** settings (`DJANGO_SETTINGS_MODULE=config.settings.production`) — `--deploy` only produces meaningful warnings for deployment settings such as `SECURE_SSL_REDIRECT` and `SESSION_COOKIE_SECURE`; running it against development settings is misleading.
 - `DATABASE_URL` from environment is correctly parsed.
+- `DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"` is set; `DEFAULT_AUTO_FIELD` is never set to a UUID type.
 - Celery app discovers tasks from installed apps.
 - No secrets are present in any settings file; all are read from environment variables.
 
@@ -86,31 +88,39 @@ The five phases map to the following concerns:
 ---
 
 #### Day 4 — Custom User Model & JWT Authentication
-**Description:** Create the `accounts` Django app. Define `CustomUser` model with UUID primary key, `role` field (`ADMIN`, `MODERATOR`, `ANALYST`), and `email` as the login identifier. Configure `django-simple-jwt` with 15-minute access token and 7-day refresh token. Implement `TokenObtainPairView` and `TokenRefreshView`.
+**Description:** Create the `accounts` Django app. Define `CustomUser` extending **both** `AbstractBaseUser` and `PermissionsMixin`, with `CustomUserManager` (supporting `create_user` / `create_superuser`), `USERNAME_FIELD = 'email'`, `REQUIRED_FIELDS = ['username']`, UUID primary key, `role` field (`ADMIN`, `MODERATOR`, `ANALYST`), `is_active`, `is_staff`, `is_superuser`, `groups`, and `user_permissions`. Configure `django-simple-jwt` with 15-minute access tokens, 7-day refresh tokens, `ROTATE_REFRESH_TOKENS = True`, `BLACKLIST_AFTER_ROTATION = True`, and the `TokenBlacklist` app. Implement `TokenObtainPairView` returning **only the access token in the body** (the refresh token is set as a `Secure; HttpOnly; SameSite=Strict` cookie), a cookie-aware `TokenRefreshView` with CSRF double-submit protection, and `TokenBlacklistView` for logout.
 
-**Deliverable:** `backend/accounts/models.py`, `backend/accounts/serializers.py`, `backend/accounts/views.py`, `backend/accounts/urls.py`. Migrations created and applied.
+**Deliverable:** `backend/accounts/models.py`, `backend/accounts/managers.py`, `backend/accounts/serializers.py`, `backend/accounts/views.py`, `backend/accounts/urls.py`. Migrations created and applied.
 
 **Acceptance criteria:**
-- `POST /api/v1/auth/token/` with valid credentials returns `access` and `refresh` tokens.
-- `POST /api/v1/auth/token/refresh/` with valid refresh returns a new access token.
+- `POST /api/v1/auth/token/` with valid credentials returns `{"access": "..."}` in the body and sets the refresh + CSRF cookies in response headers. The refresh token is **not in the response body**.
+- `POST /api/v1/auth/token/refresh/` with the cookie returns a new access token **and rotates the refresh cookie**; the previous refresh token is blacklisted (using it again returns 401).
+- A refresh without the matching `X-CSRFToken` header returns 403.
 - An expired access token is rejected with `401`.
-- A superuser account can be created with `createsuperuser`.
+- `createsuperuser` works with email as the identifier.
+- `user.has_perm(...)` functions correctly (PermissionsMixin inheritance verified by test).
+- The `MODERATOR`/`ADMIN` role permission classes resolve correctly.
+
+**Documentation reference:** `docs/api-specification.md` §2.1, §6.1; `docs/database-schema.md` §3.3.
 
 **Dependencies:** Day 3 (Django project skeleton).
 
 ---
 
 #### Day 5 — Platform Model & API-Key Authentication
-**Description:** Create the `platforms` Django app. Define `Platform` and `PlatformCredential` models. Implement the key generation service: 32 random bytes, base64url-encoded, prefixed `nxk_live_`. Store only the HMAC-SHA256 digest in `hashed_key`. Implement the custom DRF `PlatformAPIKeyAuthentication` class using constant-time comparison. Implement `POST /api/v1/platforms/` (admin-only) and `POST /api/v1/platforms/{id}/credentials/revoke/`.
+**Description:** Create the `platforms` Django app. Define `Platform` and `PlatformCredential` models (including `encrypted_webhook_secret` and `webhook_secret_prefix`). Implement the key generation service: 32 random bytes, base64url-encoded, prefixed `ims_live_`. Generate a matching webhook signing secret prefixed `ims_whs_`. Store only the HMAC-SHA256 digest of the inbound API key; store the webhook secret encrypted at rest using `django-cryptography` or equivalent. Implement the custom DRF `PlatformAPIKeyAuthentication` class using constant-time comparison. Implement `POST /api/v1/platforms/` (admin-only), credential listing, and `POST /api/v1/platforms/{id}/credentials/{id}/revoke/`.
 
-**Deliverable:** `backend/platforms/models.py`, `backend/platforms/services/key_service.py`, `backend/platforms/authentication.py`, `backend/platforms/views.py`, `backend/platforms/urls.py`. Migrations.
+**Deliverable:** `backend/platforms/models.py`, `backend/platforms/services/key_service.py` (generates both keys), `backend/platforms/services/webhook_service.py` (signs outbound payloads), `backend/platforms/authentication.py`, `backend/platforms/views.py`. Migrations including `encrypted_webhook_secret` column.
 
 **Acceptance criteria:**
-- `POST /api/v1/platforms/` (admin JWT) creates a platform and returns a credential with `raw_key` (shown once only).
-- `GET /api/v1/platforms/` returns platforms without exposing any raw key.
-- An API request with the raw key in `X-API-Key` is authenticated correctly.
+- `POST /api/v1/platforms/` (admin JWT) creates a platform and returns a credential with `raw_api_key` and `raw_webhook_secret` (each shown once only).
+- `GET /api/v1/platforms/` returns platforms without exposing any raw key or webhook secret.
+- An API request with the raw API key in `X-API-Key` is authenticated correctly.
 - A revoked key returns `401`.
-- Two calls with different valid credentials to the same platform are both accepted.
+- `encrypted_webhook_secret` is stored encrypted; direct database inspection shows ciphertext, not plaintext.
+- `FIELD_ENCRYPTION_KEY` environment variable is required; startup fails with a clear error if absent.
+
+**Documentation reference:** `docs/api-specification.md` Sections 2.2, 7.1, 7.2; `docs/database-schema.md` Section 3.2.
 
 **Dependencies:** Day 4 (CustomUser and JWT auth in place).
 
@@ -120,30 +130,41 @@ The five phases map to the following concerns:
 
 ---
 
-#### Day 6 — Seller, Listing & ListingImage Models
-**Description:** Create the `marketplace` Django app. Define `Seller`, `Listing`, and `ListingImage` models as specified in `docs/database-schema.md`. Define all unique constraints, check constraints, and indexes using `Meta.constraints` and `Meta.indexes`. Run and apply migrations.
+#### Day 6 — Seller, Listing, ListingImage & ModeratorPlatformAssignment Models
+**Description:** Create the `marketplace` Django app. Define `Seller`, `Listing`, and `ListingImage` models as specified in `docs/database-schema.md`. Also define the `ModeratorPlatformAssignment` model (in the `platforms` app) with the partial unique constraint `UNIQUE(moderator_id, platform_id) WHERE revoked_at IS NULL`. Define all unique constraints, check constraints, and indexes using `Meta.constraints` and `Meta.indexes`. Run and apply migrations.
 
-**Deliverable:** `backend/marketplace/models.py` with all three models. Migrations. `python manage.py migrate` succeeds.
+**Deliverable:** `backend/marketplace/models.py` with three models; `backend/platforms/models.py` extended with `ModeratorPlatformAssignment`. Migrations. `python manage.py migrate` succeeds.
 
 **Acceptance criteria:**
 - `UNIQUE(platform_id, account_ref)` prevents duplicate sellers within a platform.
-- `UNIQUE(seller_id, external_id)` prevents duplicate listing submissions.
+- `UNIQUE(seller_id, external_id)` prevents duplicate listing submissions — the same `external_id` **is permitted** under a different seller (including a different platform), confirming platform scoping.
 - `CHECK(price > 0)` is enforced at the database level.
 - `ListingImage.object_key` is populated; `phash` and `embedding_faiss_id` are `NULL` by default.
+- `Listing.attributes` JSONB column accepts structured product attributes (e.g. `{"brand":"Samsung","condition":"Brand New"}`).
+- A second active `ModeratorPlatformAssignment` for the same moderator-platform pair raises an `IntegrityError`; a revoked row does not.
+
+**Documentation reference:** `docs/database-schema.md` §3.4–3.6, §3.15.
 
 **Dependencies:** Day 5 (Platform model exists for FK reference).
 
 ---
 
 #### Day 7 — AnalysisJob & ModelVersion Models
-**Description:** Create the `jobs` Django app. Define `AnalysisJob` and `ModelVersion` models. Write a data migration that seeds the initial `ModelVersion` record (name=`v1.0.0-resnet50-clip-vit-b32`, risk_weights=`{visual_similarity:0.35, shared_intelligence:0.25, seller_behaviour:0.15, text_consistency:0.15, forensics:0.10}`, is_active=`true`). Write a management command `activate_model_version <name>` that sets exactly one version to `is_active=True`.
+**Description:** Create the `jobs` Django app. Define `AnalysisJob`, `ModelVersion`, and `FaissIndexState` models. Write a data migration that seeds the initial `ModelVersion` record and the single `FaissIndexState` sentinel row. Write a management command `activate_model_version <name>`. Configure **two Celery queues**: `ai_processing` (concurrency=4) and `index_write` (concurrency=1). Also add the **one-year image retention columns** to `ListingImage` (`expires_at` as a generated column = `uploaded_at + INTERVAL '1 year'`, `storage_deleted_at`, `deletion_verified`, `deletion_failed_count`) and implement the `purge_expired_images` Celery Beat task (daily sweep: query `listing_images WHERE expires_at <= now() AND storage_deleted_at IS NULL`, delete from MinIO/S3, set `storage_deleted_at`; after 7 failures set `deletion_failed_count` and alert). See `docs/capabilities.md` §11 and `docs/database-schema.md` §3.6 for the full policy.
 
-**Deliverable:** `backend/jobs/models.py`, data migration with seed record, `backend/jobs/management/commands/activate_model_version.py`.
+**Deliverable:** `backend/jobs/models.py`, data migrations with seed records and image retention columns, `backend/jobs/management/commands/activate_model_version.py`, `backend/fraud_engine/tasks.py` purge task, updated `config/celery.py`, updated `docker-compose.yml` with separate `celery-index-writer` service.
 
 **Acceptance criteria:**
 - `ModelVersion` table has exactly one record with `is_active=True` after migration.
+- `FaissIndexState` table has exactly one row with the sentinel UUID.
 - `activate_model_version v1.0.0-resnet50-clip-vit-b32` sets that version active and deactivates all others.
-- `AnalysisJob` transitions correctly through status values.
+- `celery-worker` container uses the `ai_processing` queue; `celery-index-writer` uses the `index_write` queue with `concurrency=1`.
+- `listing_images.expires_at` is auto-computed as `uploaded_at + INTERVAL '1 year'`.
+- Running `purge_expired_images` on a row with `expires_at <= now()` deletes the MinIO object and sets `storage_deleted_at`.
+- Running it on a row still within the retention window makes no change.
+- `GET /api/v1/images/{id}/presigned/` returns `410 Gone` for images with `storage_deleted_at IS NOT NULL`.
+
+**Documentation reference:** `docs/capabilities.md` §11; `docs/database-schema.md` §3.6; `docs/requirements-traceability.md` FR-24, OP-05.
 
 **Dependencies:** Day 6 (Listing model for FK).
 
@@ -164,7 +185,7 @@ The five phases map to the following concerns:
 ---
 
 #### Day 9 — Image Upload API & Celery Task Scaffolding
-**Description:** Implement `POST /api/v1/listings/` as a DRF view that: validates the multipart form, upserts the `Seller`, creates `Listing` and `ListingImage` records (uploading images to MinIO via `ImageStorageService`), creates an `AnalysisJob` (status=`QUEUED`), enqueues the Celery task `run_analysis_task(job_id)`, and returns `202 Accepted`. Implement the `run_analysis_task` Celery task shell (logs job start/end, sets status to PROCESSING then COMPLETED, no AI logic yet). Implement `GET /api/v1/jobs/{job_id}/` for status polling.
+**Description:** Implement `POST /api/v1/listings/` as a DRF view that: validates the multipart form, upserts the `Seller`, creates `Listing` and `ListingImage` records (uploading images to MinIO via `ImageStorageService`), checks for an existing active `AnalysisJob` for this listing (**duplicate-task idempotency**: if a QUEUED or PROCESSING job exists, return its `job_id` instead of creating a duplicate), otherwise creates an `AnalysisJob` (status=`QUEUED`), enqueues the Celery task `run_analysis_task(job_id)`, and returns `202 Accepted`. Implement the `run_analysis_task` Celery task shell (logs job start/end, sets status to PROCESSING then COMPLETED, no AI logic yet). Implement `GET /api/v1/jobs/{job_id}/` for status polling.
 
 **Deliverable:** `backend/marketplace/views.py` (ListingSubmitView), `backend/marketplace/serializers.py`, `backend/fraud_engine/tasks.py` (skeleton task), `backend/jobs/views.py` (JobStatusView). URL routing registered.
 
@@ -172,6 +193,7 @@ The five phases map to the following concerns:
 - `POST /api/v1/listings/` with a valid platform key, listing data, and 2 images returns `202 Accepted` with `job_id`.
 - Images are stored in MinIO with correct object keys.
 - `AnalysisJob` record is created with `status=QUEUED`.
+- Submitting the same listing twice while the first job is still QUEUED/PROCESSING returns the **same** `job_id` (no duplicate job) — duplicate-task idempotency verified.
 - Celery worker picks up the task and sets status to `PROCESSING` then `COMPLETED` within 10 seconds.
 - `GET /api/v1/jobs/{job_id}/` returns `status=COMPLETED` after the task finishes.
 
@@ -242,44 +264,60 @@ The five phases map to the following concerns:
 ---
 
 #### Day 14 — ResNet-50 Deep Embedding Service
-**Description:** Implement `EmbeddingService` in `backend/fraud_engine/services/embedding_service.py`. Loads a pre-trained ResNet-50 (PyTorch, ImageNet weights) with the final classification head removed. Adds a linear projection layer to 512 dimensions. Applies L2 normalisation. Returns a 512-dimensional NumPy float32 array with unit norm.
+**Description:** Implement `EmbeddingService` in `backend/fraud_engine/services/embedding_service.py`. Loads a pre-trained ResNet-50 (`torchvision.models.resnet50(weights=ResNet50_Weights.IMAGENET1K_V2)`) with the final `fc` classification layer removed (replaced with `nn.Identity()`). After `layer4` and global average pooling, the output is a **2048-dimensional** feature vector — **no projection layer is applied** (an untrained projection would destroy the pre-trained feature geometry). Applies EXIF orientation correction, resize to 224×224, RGB conversion, and ImageNet normalisation (mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225]). L2-normalises the output. Returns a 2048-dimensional float32 array with unit norm. Records the weight-file SHA-256 in `backend/fraud_engine/services/model_checksums.json`.
 
-**Deliverable:** `backend/fraud_engine/services/embedding_service.py`. Model weights downloaded to a documented location (not committed to git; documented in README).
+**Deliverable:** `backend/fraud_engine/services/embedding_service.py`. Model weights downloaded to a documented location (not committed; documented in README).
 
 **Acceptance criteria:**
-- Output vector has shape `(512,)` and L2 norm = 1.0 ± 1e-6.
+- Output vector has shape `(2048,)` and L2 norm = 1.0 ± 1e-6.
+- The EXIF orientation test: a portrait photo and its landscape-encoded copy produce cosine similarity ≥ 0.99.
 - Two crops of the same image produce cosine similarity ≥ 0.90.
 - Two unrelated images produce cosine similarity ≤ 0.70 in all test cases.
-- Embedding extraction for one image completes in < 2 s on CPU (acceptable for Celery worker).
+- Embedding extraction for one image completes in < 2 s on CPU.
+- The same image processed twice produces bit-identical embeddings (determinism).
+- Weight checksum recorded and verified at worker startup.
+
+**Documentation reference:** `docs/architecture.md` §10.2 (ResNet-50 preprocessing and dimensions).
 
 **Dependencies:** Day 11 (preprocessing service).
 
 ---
 
 #### Day 15 — FAISS Vector Store Service
-**Description:** Implement `VectorStoreService` in `backend/fraud_engine/services/vector_store.py`. Wraps a FAISS `IndexFlatIP` index. Implements: `load_or_create()` (loads from `faiss_index.bin` on the shared volume, or creates a new empty index), `add(vector, faiss_id)` (adds a normalised vector, writes `embedding_faiss_id` back to `ListingImage`), `search(query_vector, k=10)` (returns `[(faiss_id, cosine_similarity), ...]`), `save()` (serialises index to `faiss_index.bin`). Implements a worker-level file lock around `add()` and `save()` to prevent concurrent write corruption.
+**Description:** Implement `VectorStoreService` in `backend/fraud_engine/services/vector_store.py`. The index is **`IndexIDMap2(IndexFlatIP(2048))`** — the `IndexIDMap2` wrapper enables explicit integer ID assignment (`add_with_ids`) and vector deletion (`remove_ids`), which plain `IndexFlatIP` does not support. The dimension is **2048** to match the ResNet-50 embedding. Implements: `load_or_create()` (loads `faiss_resnet.bin` from the shared volume, verifying the SHA-256 checksum against `faiss_index_state`), read-mode `search(query_vector, k=10)`, write-mode `add_with_ids(vector, next_id)` (single-writer, `index_write` queue), `remove_ids(faiss_id)` for rejected listings, and atomic `save()` via write-then-rename. The next-ID counter is the monotonic `faiss_index_state.vector_count`. Implements the hourly `reconcile_faiss_index` Celery Beat task that repairs DB-rows-without-vectors and vectors-without-DB-rows discrepancies.
 
-**Deliverable:** `backend/fraud_engine/services/vector_store.py` with unit tests.
+**Deliverable:** `backend/fraud_engine/services/vector_store.py`. `backend/fraud_engine/tasks.py` updated to route `index_add_task` to the `index_write` queue. Reconciliation task. Unit tests in `backend/tests/unit/test_vector_store.py`.
 
 **Acceptance criteria:**
+- Index dimension is 2048; inserting a 512-dim vector raises a dimension error.
 - An index created, saved, and reloaded returns the same search results.
 - `search()` over 10,000 vectors completes in < 10 ms.
-- Concurrent add calls from two threads do not corrupt the index (lock test).
-- `ListingImage.embedding_faiss_id` is updated after `add()`.
+- `add_with_ids` assigns the explicit ID from `faiss_index_state.vector_count` and increments the counter.
+- `remove_ids` deletes a vector and the deleted ID is never reused (counter is monotonic).
+- Two concurrent `index_add_task` calls are processed sequentially (verified by task timestamps).
+- `faiss_resnet.bin` is never partially written (rename pattern verified by injecting a crash between write and rename in a test).
+- `ListingImage.embedding_faiss_id` is updated after a successful `index_add_task`, and the UNIQUE constraint rejects a duplicate ID.
+- Reconciliation task repairs a manually-introduced DB/index discrepancy in both directions.
 
-**Dependencies:** Day 14 (embedding service).
+**Documentation reference:** `docs/architecture.md` §13; `docs/database-schema.md` §3.14, §7.
+
+**Dependencies:** Day 14 (embedding service), Day 7 (Celery queue configuration).
 
 ---
 
 #### Day 16 — CLIP Visual Encoder Integration
-**Description:** Extend `EmbeddingService` to also run the CLIP ViT-B/32 visual encoder. The CLIP visual embedding is used for image-text consistency scoring. Store the CLIP embedding as a serialised NumPy array in MinIO (object key stored in `ListingImage.clip_embedding_ref`) rather than in FAISS, since FAISS holds only the ResNet-50 embedding.
+**Description:** Extend `EmbeddingService` to also run the CLIP ViT-B/32 visual encoder (`openai/clip-vit-base-patch32`). CLIP has its **own preprocessing pipeline** (resize, centre-crop, CLIP-specific normalisation mean=[0.48145466, 0.4578275, 0.40821073], std=[0.26862954, 0.26130258, 0.27577711]) — it must not reuse the ResNet-50 ImageNet-normalised tensor. The CLIP 512-dim embedding is stored as a serialised NumPy array in MinIO (object key in `ListingImage.clip_embedding_ref`), **not in FAISS**. Record the CLIP checkpoint SHA-256 in `model_checksums.json`.
 
-**Deliverable:** Extended `embedding_service.py` returning both ResNet-50 and CLIP embeddings. CLIP weights downloaded and documented.
+**Deliverable:** Extended `embedding_service.py` returning both ResNet-2048 and CLIP-512 embeddings. CLIP weights downloaded and documented.
 
 **Acceptance criteria:**
 - CLIP visual embedding has shape `(512,)` and unit norm.
 - CLIP embedding of a product image and CLIP text embedding of its correct description produce cosine similarity ≥ 0.25 on a sample of 10 test pairs.
 - CLIP embedding is stored in MinIO and `clip_embedding_ref` is updated in `ListingImage`.
+- CLIP vectors are absent from the FAISS index (the index is 2048-dim; a 512-dim insert must fail).
+- ResNet and CLIP preprocessing paths are separate functions with separate normalisation constants (verified by unit test).
+
+**Documentation reference:** `docs/architecture.md` §10.2.
 
 **Dependencies:** Day 15 (FAISS service), Day 8 (MinIO storage service).
 
@@ -301,31 +339,34 @@ The five phases map to the following concerns:
 ---
 
 #### Day 18 — Dataset Acquisition & Perturbation Generator
-**Description:** Acquire 500+ base product images from open-licence image datasets (CC0 licensed). Organise into `evaluation/datasets/raw/` by category. Write `evaluation/benchmarks/perturbation_generator.py` implementing all six perturbation categories from `docs/evaluation-metrics.md`. Output paired manifest CSV recording transformation type, intensity, and source image UUID.
+**Description:** Acquire 500+ base product images from open-licence image datasets (CC0 licensed). Organise into `evaluation/datasets/raw/` by category. Assign each base image a unique `image_family_id`. Write `evaluation/benchmarks/perturbation_generator.py` implementing all six perturbation categories from `docs/evaluation-metrics.md`; each variant inherits its base image's `image_family_id`. Output paired manifest JSON recording transformation type, intensity, source image UUID, and `image_family_id`.
 
-**Deliverable:** `evaluation/datasets/raw/` with 500+ categorised images. `evaluation/benchmarks/perturbation_generator.py`. Transformation manifest CSV. 1,500+ synthetic test variants generated.
+**Deliverable:** `evaluation/datasets/raw/` with 500+ categorised images. `evaluation/benchmarks/perturbation_generator.py`. Transformation manifest JSON with `image_family_id` for every entry. 1,500+ synthetic test variants generated.
 
 **Acceptance criteria:**
-- No corrupt images in raw dataset (checked by attempting Pillow `Image.open()` on every file).
+- No corrupt images in raw dataset.
 - All images are at minimum 300×300 px.
 - Perturbation generator produces at least 1,500 variants with a correctly formatted manifest.
-- Manifest CSV is committed; raw images are not committed (`.gitignore` entry).
+- Every manifest entry has an `image_family_id` matching its source base image.
+- Manifest JSON is committed; raw images are not committed.
 
-**Dependencies:** Days 1 (directory structure), 11 (preprocessing pipeline available for validation).
+**Documentation reference:** `docs/evaluation-metrics.md` Section 4.2 (group-aware splitting).
 
 ---
 
 #### Day 19 — Synthetic Listing Dataset Generator
-**Description:** Write `evaluation/benchmarks/synthetic_data_generator.py` that creates a labelled dataset of 1,000 listings: 700 legitimate (image + matching title + accurate price) and 300 fraudulent (various fraud patterns from the evaluation design). Outputs a JSON manifest `evaluation/datasets/labels.json` with listing records, labels, fraud sub-type tags, and file references.
+**Description:** Write `evaluation/benchmarks/synthetic_data_generator.py` that creates a labelled dataset of 1,000 listings: 700 legitimate and 300 fraudulent. All derivatives of the same base image share the same `image_family_id`. Outputs a JSON manifest `evaluation/datasets/labels.json` with listing records, labels, fraud sub-type tags, `image_family_id`, and **split assignment** (`calibration` or `test`). The 70/30 split is performed at the `image_family_id` level using stratified sampling so no image family straddles both splits.
 
-**Deliverable:** `evaluation/benchmarks/synthetic_data_generator.py`. `evaluation/datasets/labels.json`.
+**Deliverable:** `evaluation/benchmarks/synthetic_data_generator.py`. `evaluation/datasets/labels.json` with split assignments and `image_family_id` for every listing.
 
 **Acceptance criteria:**
-- 700 legitimate and 300 fraudulent listings generated and recorded in the manifest.
-- Each listing record includes: `image_path`, `title`, `description`, `price`, `category`, `label` (`legitimate` or `fraud`), `fraud_subtype` (null for legitimate).
-- Train/test split (700/300) is performed and recorded with a fixed random seed for reproducibility.
+- 700 legitimate and 300 fraudulent listings generated.
+- Each listing record includes `image_family_id`, `split` (`calibration` or `test`), `label`, and `fraud_subtype`.
+- No `image_family_id` appears in both `calibration` and `test` splits.
+- The fraud sub-category proportions in the calibration and test splits are approximately equal (stratified sampling verified by counting per-category).
+- Manifest is committed with a fixed random seed (`RANDOM_SEED=42`) for reproducibility.
 
-**Dependencies:** Day 18 (base images available).
+**Documentation reference:** `docs/evaluation-metrics.md` Sections 4.0–4.2.
 
 ---
 
@@ -410,7 +451,7 @@ The five phases map to the following concerns:
 ---
 
 #### Day 25 — Risk Aggregation Engine
-**Description:** Implement `backend/fraud_engine/services/risk_aggregator.py`. Accepts the five signal scores (all float in [0.0, 1.0]), reads risk weights from the active `ModelVersion.risk_weights`, applies the weighted formula, scales to 0–100, determines the risk tier, and returns `{"risk_score": Decimal, "risk_tier": str, "recommendation": str, "signal_scores": dict, "risk_config_snapshot": dict}`. The `risk_config_snapshot` captures the weights used so the assessment is reproducible even if weights are later updated.
+**Description:** Implement `backend/fraud_engine/services/risk_aggregator.py`. Accepts the six signal scores (all float in [0.0, 1.0] or `None`), reads risk weights from the active `ModelVersion.risk_weights`, applies the weighted formula, scales to 0–100, determines the risk tier, and returns `{"risk_score": Decimal, "risk_tier": str, "recommendation": str, "signal_scores": dict, "risk_config_snapshot": dict}`. The `risk_config_snapshot` captures the weights used so the assessment is reproducible even if weights are later updated. Signal names: `description_verification`, `image_similarity`, `product_identification`, `seller_behaviour`, `forensics`, `shared_intelligence`. Weights: 0.30, 0.20, 0.15, 0.15, 0.10, 0.10 (sum 1.00; see `docs/capabilities.md` §9.2).
 
 **Deliverable:** `backend/fraud_engine/services/risk_aggregator.py` with unit tests.
 
@@ -420,6 +461,9 @@ The five phases map to the following concerns:
 - Risk tier boundaries: LOW (< 35), MEDIUM (35–69.99), HIGH (≥ 70) are correctly applied.
 - Weights sum to 1.0 is validated on load; a misconfigured `ModelVersion` raises a startup-time error.
 - `risk_config_snapshot` in the returned dict matches the active `ModelVersion.risk_weights`.
+- **Missing signal handling:** a signal value of `None` (module exception) is NOT treated as 0.0. Its weight is redistributed proportionally across the remaining signals, `recommendation` is forced to `MANUAL_REVIEW`, and a `SIGNAL_UNAVAILABLE` evidence item records the failure.
+- With forensics = `None` and the other four signals at 0.0, the score is 0.00 and the recommendation is `MANUAL_REVIEW` (not `APPROVE`).
+- `AUTO_HOLD` is only assigned to HIGH-tier assessments and never sets `Listing.status` to `REJECTED` — only a human `ModerationDecision` can do that (verified by test).
 
 **Dependencies:** Day 7 (ModelVersion model), Days 21–24 (all signal services producing scores).
 
@@ -433,7 +477,7 @@ The five phases map to the following concerns:
 **Acceptance criteria:**
 - A `VECTOR_SIMILARITY` evidence item is created with `matched_image_id` populated when FAISS returns a result with cosine ≥ 0.80.
 - A `PRICE_ANOMALY` evidence item records `offered_price`, `category_median`, and `z_score` in `details`.
-- Evidence items are created only for signals that fired (not for all five signals unconditionally).
+- Evidence items are created only for signals that fired (not for all six signals unconditionally).
 - `Evidence.confidence` is bounded to [0.000, 1.000].
 
 **Dependencies:** Day 25 (risk aggregator), Days 21–24 (all signal services).
@@ -441,17 +485,20 @@ The five phases map to the following concerns:
 ---
 
 #### Day 27 — Full Celery Task Integration
-**Description:** Complete `run_analysis_task` by wiring in all five signal services and the risk aggregator and evidence builder. The task now runs the full pipeline: download → preprocess → fingerprint → embed → forensics → text consistency → behaviour → risk aggregation → evidence creation → DB write → job completion → optional webhook dispatch.
+**Description:** Complete `run_analysis_task` by wiring in all six signal services (CAP 1–6) and the risk aggregator and evidence builder. The pipeline runs: download → EXIF-correct → pHash/dHash → embed → **FAISS search (non-self, before index-add)** → CAP 1 description verification (per-attribute verdicts) → CAP 2 product identification → forensics → seller behaviour → risk aggregation → evidence creation → DB write → job completion → enqueue `index_add_task`. **Webhook dispatch is not wired here** — it is added on Day 29 after the webhook service exists. The pipeline uses signal normalisation formulas from `docs/architecture.md` §10.6a. Missing-signal exceptions set signal to `None` with `SIGNAL_UNAVAILABLE` evidence; job status remains `COMPLETED`.
 
-**Deliverable:** Complete `backend/fraud_engine/tasks.py`. Submitting a listing now produces a fully populated `RiskAssessment` with `Evidence` records.
+**Deliverable:** Complete `backend/fraud_engine/tasks.py`. Submitting a listing now produces a fully populated `RiskAssessment` with `Evidence` records. FAISS search runs before index insertion.
 
 **Acceptance criteria:**
-- A listing submission produces a `RiskAssessment` with all five `signal_scores` populated.
-- At least one `Evidence` record is created for every test listing.
+- A listing submission produces a `RiskAssessment` with all six `signal_scores` populated (or `None` with `SIGNAL_UNAVAILABLE` evidence if a module fails).
 - `AnalysisJob.status = COMPLETED` and `analysis_job_id` FK is set on the `RiskAssessment`.
-- If any single AI service raises an exception, the job status is set to `FAILED` with error details recorded in `AnalysisJob.error_detail`; it does not crash the worker.
+- For a `SIGNAL_UNAVAILABLE` signal, `recommendation` is `MANUAL_REVIEW` regardless of computed score.
+- Submitting an image that is already in the index does **not** match itself (`matched_listing_id != current_listing_id` for all FAISS results).
+- An exception in a single signal module leaves the other four signals unaffected and the job `COMPLETED`.
+- `AnalysisJob.error_detail` records module failures (not the full job failure).
+- No `dispatch_webhook_task` is called from this task on Day 27.
 
-**Dependencies:** Days 25, 26 (risk aggregator and evidence builder), Days 17 (fingerprinting/embedding pipeline).
+**Dependencies:** Days 25, 26 (risk aggregator and evidence builder), Day 17 (fingerprinting/embedding pipeline).
 
 ---
 
@@ -471,15 +518,22 @@ The five phases map to the following concerns:
 ---
 
 #### Day 29 — Moderation Decision & Intelligence APIs
-**Description:** Implement `POST /api/v1/moderation/decisions/` to record moderation verdicts. When `outcome=CONFIRMED_FRAUD` and `add_to_intelligence=true`, creates `FraudIntelligenceRecord` entries from each image's pHash and dHash (no PII). Implement `GET /api/v1/intelligence/lookup/` for hash lookup by participating platforms. Implement `GET /api/v1/health/` and `GET /api/v1/health/ready/`.
+**Description:** Implement `POST /api/v1/moderation/decisions/` to record moderation verdicts. When `outcome=CONFIRMED_FRAUD` and `add_to_intelligence=true`, creates `FraudIntelligenceRecord` entries from each image's pHash and dHash (no PII). Implement `GET /api/v1/intelligence/lookup/` for hash lookup by participating platforms. Implement `GET /api/v1/health/` and `GET /api/v1/health/ready/`. Implement the outbound webhook Celery task (`dispatch_webhook_task`) routed to the `ai_processing` queue: creates a `WebhookDelivery` record, signs the payload with the decrypted `webhook_signing_secret`, applies SSRF protection (DNS resolution + private IP blocklist + HTTPS-only + no redirects), dispatches the HTTP request with 10s timeout, records the result. Implement the Celery Beat retry sweep task (`retry_failed_webhooks`) that picks up `WebhookDelivery` rows with `status='PENDING'` and `next_attempt_at <= now()`.
 
-**Deliverable:** Decision and intelligence views, serializers, and URL routing. Health check views.
+**Deliverable:** Decision and intelligence views, serialisers, and URL routing. Health check views. `backend/platforms/services/webhook_service.py` (signing + SSRF guard). `backend/jobs/tasks.py` or `backend/platforms/tasks.py` for delivery and retry tasks.
 
 **Acceptance criteria:**
 - `POST /api/v1/moderation/decisions/` with `CONFIRMED_FRAUD` creates intelligence records with no seller PII.
 - `GET /api/v1/intelligence/lookup/?phash=<hash>` returns matches within the specified Hamming threshold.
 - Duplicate pHash entries in `fraud_intel_records` are not created if the hash already exists.
-- `GET /api/v1/health/ready/` returns `503` when PostgreSQL is unreachable (tested by temporarily stopping the postgres container).
+- `GET /api/v1/health/ready/` returns `503` when PostgreSQL is unreachable.
+- Outbound webhook to `https://localhost` is rejected (private IP blocklist).
+- Outbound webhook to an `http://` URL is rejected at platform registration.
+- A webhook `WebhookDelivery` record is created for every completed job with a configured webhook URL.
+- Each delivery attempt (success or failure) creates a `WebhookDeliveryAttempt` row.
+- After **5** failed delivery attempts, `status='DEAD'`; the 6th attempt is never dispatched.
+
+**Documentation reference:** `docs/api-specification.md` Sections 7.3–7.5; `docs/database-schema.md` Section 3.13.
 
 **Dependencies:** Day 28 (moderation queue), Day 13 (intelligence service).
 
@@ -494,7 +548,7 @@ The five phases map to the following concerns:
 - All Gate 3 verification criteria from Section 2 pass.
 - An exact duplicate image submitted by a second platform is flagged via intelligence lookup immediately after the first platform confirms fraud.
 - No unhandled exceptions in any AI service on any test listing.
-- All five `signal_scores` in `RiskAssessment` are populated with float values in [0.0, 1.0].
+- All six `signal_scores` in `RiskAssessment` are populated with float values in [0.0, 1.0] (or `null` with `SIGNAL_UNAVAILABLE` evidence for unavailable signals).
 
 **Dependencies:** Days 21–29.
 
@@ -505,30 +559,43 @@ The five phases map to the following concerns:
 ---
 
 #### Day 31 — React Frontend Project Scaffold
-**Description:** Initialise the React 19 + Vite + TypeScript + Tailwind CSS 4 project in `frontend/`. Configure `vite.config.ts` to proxy `/api/` to the Django backend during development. Configure Axios with a base URL and an Axios interceptor that attaches the JWT `Authorization` header from local storage and auto-refreshes expired tokens using the refresh endpoint.
+**Description:** Initialise the React 19 + Vite + TypeScript + Tailwind CSS 4 project in `frontend/`. Configure `vite.config.ts` to proxy `/api/` to the Django backend during development. Configure the Axios instance with the following token management behaviour:
 
-**Deliverable:** `frontend/` with Vite project, Tailwind CSS configured, Axios instance with auth interceptor, React Router 6 with placeholder routes for `/login`, `/dashboard`, `/queue`, `/review/:assessmentId`.
+1. **Access token stored in React application memory only** (React Context / `useRef`), never in `localStorage` or `sessionStorage`.
+2. **Refresh token stored in `Secure; HttpOnly; SameSite=Strict` cookie** — set by the server on login, never accessible to JavaScript.
+3. The Axios interceptor: attaches `Authorization: Bearer <access_token>` from memory on every request; on `401`, reads the CSRF cookie, calls `POST /api/v1/auth/token/refresh/` with the `X-CSRFToken` header (browser auto-sends the refresh cookie), stores the new access token in memory, then retries the original request once.
+4. On successful login, the server sets the refresh cookie; the React app stores only the access token in memory.
+5. On logout, calls `POST /api/v1/auth/logout/` which blacklists the refresh token and clears the cookie server-side, then clears the in-memory access token.
+
+**Deliverable:** `frontend/` with Vite project, Tailwind CSS configured, `frontend/src/api/axiosInstance.ts` (Axios instance with correct interceptor), `frontend/src/context/AuthContext.tsx` (in-memory token state), React Router 6 with placeholder routes for `/login`, `/dashboard`, `/queue`, `/review/:assessmentId`.
 
 **Acceptance criteria:**
-- `npm run dev` starts the Vite dev server without errors.
+- `npm run dev` starts without errors.
 - `npm run build` produces a production build without TypeScript errors.
-- Axios interceptor automatically retries a failed `401` with the refresh token and the original request.
-- Routes render placeholder components without console errors.
+- The access token is **never written to `localStorage`, `sessionStorage`, or any cookie by the frontend**.
+- The Axios interceptor correctly retries a `401` once after refreshing.
+- After logout, in-memory access token is cleared and user is redirected to `/login`.
+- Opening browser DevTools → Application → Local Storage shows no tokens.
 
-**Dependencies:** Day 29 (all required API endpoints exist and documented before frontend begins).
+**Documentation reference:** `docs/api-specification.md` Section 2.1.
+
+**Dependencies:** Day 29 (all required API endpoints exist).
 
 ---
 
 #### Day 32 — Login Page & JWT Auth State
-**Description:** Implement the Login page component: username/password form, calls `POST /api/v1/auth/token/`, stores access and refresh tokens, redirects to `/dashboard`. Implement a React Context (`AuthContext`) providing the current user, `login()`, and `logout()` functions. Add a `PrivateRoute` wrapper that redirects unauthenticated users to `/login`.
+**Description:** Implement the Login page component: **email**/password form (not username — `USERNAME_FIELD = 'email'`), calls `POST /api/v1/auth/token/`, stores the access token **in React Context memory only** (never `localStorage`), and redirects to `/dashboard`. The server sets the refresh token as an `HttpOnly` cookie — the frontend never touches it. `AuthContext.logout()` calls `POST /api/v1/auth/logout/` (which blacklists and clears the cookie), then clears in-memory state. Add a `PrivateRoute` wrapper. **On page reload**, `AuthContext.onMount` calls `POST /api/v1/auth/token/refresh/` before rendering any protected route — if the refresh cookie is valid, a new access token is obtained and the user stays logged in; if not, they are redirected to `/login`. Without this, users are logged out on every page reload despite holding a valid 7-day refresh cookie.
 
 **Deliverable:** `frontend/src/pages/LoginPage.tsx`, `frontend/src/context/AuthContext.tsx`, `frontend/src/components/PrivateRoute.tsx`.
 
 **Acceptance criteria:**
+- Login form uses the `email` field, not `username`.
 - Logging in with valid credentials redirects to `/dashboard`.
+- Access token is stored in React Context only; `localStorage` is empty after login (verified with DevTools).
 - An invalid password shows an inline error message.
-- Navigating to `/dashboard` while unauthenticated redirects to `/login`.
-- Logging out clears tokens and redirects to `/login`.
+- **Page reload while refresh cookie is valid** keeps the user logged in (access token is restored via refresh before protected routes render).
+- Navigating to `/dashboard` while unauthenticated and no refresh cookie redirects to `/login`.
+- Logging out clears the in-memory access token and the refresh cookie is cleared by the server.
 
 **Dependencies:** Day 31 (frontend scaffold and Axios interceptor).
 
@@ -579,24 +646,24 @@ The five phases map to the following concerns:
 ---
 
 #### Day 36 — WooCommerce Plugin Skeleton & Settings
-**Description:** Create the WooCommerce PHP plugin in `plugin/woocommerce/`. Implement `nexora-woocommerce.php` plugin header, activation/deactivation hooks, and an admin settings page (registered under WooCommerce → Settings → Nexora) with fields for API Base URL and Platform API Key. Store settings in `wp_options` via `update_option()`.
+**Description:** Create the WooCommerce PHP plugin in `plugin/woocommerce/`. Implement `Image Similarity-woocommerce.php` plugin header, activation/deactivation hooks, and an admin settings page (registered under WooCommerce → Settings → Image Similarity) with fields for API Base URL and Platform API Key. Store settings in `wp_options` via `update_option()`.
 
-**Deliverable:** `plugin/woocommerce/nexora-woocommerce.php`, `plugin/woocommerce/admin/settings-page.php`.
+**Deliverable:** `plugin/woocommerce/Image Similarity-woocommerce.php`, `plugin/woocommerce/admin/settings-page.php`.
 
 **Acceptance criteria:**
 - Plugin activates in a WordPress environment without PHP errors.
 - Settings page is visible under WooCommerce → Settings.
 - API URL and key are saved and re-displayed correctly on page reload.
-- API key is stored in `wp_options` with a prefixed key (e.g. `nexora_api_key`), not in a public-facing location.
+- API key is stored in `wp_options` with a prefixed key (e.g. `Image Similarity_api_key`), not in a public-facing location.
 
 **Dependencies:** Day 9 (listing submission API endpoint stable and documented).
 
 ---
 
 #### Day 37 — WooCommerce Product Event Hooks
-**Description:** Hook into `woocommerce_new_product` and `woocommerce_update_product` action hooks. Serialise the product title, description, price, category, and primary images into a multipart POST request to `POST /api/v1/listings/`. Use WordPress's `wp_remote_post()` for the HTTP call. Store the returned `job_id` and `listing_id` as post meta (`_nexora_job_id`, `_nexora_listing_id`).
+**Description:** Hook into `woocommerce_new_product` and `woocommerce_update_product` action hooks. Serialise the product title, description, price, category, and primary images into a multipart POST request to `POST /api/v1/listings/`. Use WordPress's `wp_remote_post()` for the HTTP call. Store the returned `job_id` and `listing_id` as post meta (`_Image Similarity_job_id`, `_Image Similarity_listing_id`).
 
-**Deliverable:** Event hook handlers in `nexora-woocommerce.php`.
+**Deliverable:** Event hook handlers in `Image Similarity-woocommerce.php`.
 
 **Acceptance criteria:**
 - Saving a new product in the WooCommerce admin dispatches the API request.
@@ -609,9 +676,9 @@ The five phases map to the following concerns:
 ---
 
 #### Day 38 — WooCommerce Admin Fraud Badges
-**Description:** Add a custom column to the WooCommerce Products list table showing the Nexora risk tier badge (using the stored post meta). Add a meta box to the product edit screen showing the risk score, risk tier, and a link to the full assessment (deep link to the moderator dashboard).
+**Description:** Add a custom column to the WooCommerce Products list table showing the Image Similarity risk tier badge (using the stored post meta). Add a meta box to the product edit screen showing the risk score, risk tier, and a link to the full assessment (deep link to the moderator dashboard).
 
-**Deliverable:** WooCommerce admin hooks for custom column and meta box in `nexora-woocommerce.php`.
+**Deliverable:** WooCommerce admin hooks for custom column and meta box in `Image Similarity-woocommerce.php`.
 
 **Acceptance criteria:**
 - Products table shows a "HIGH", "MEDIUM", or "LOW" badge for assessed products.
@@ -624,7 +691,7 @@ The five phases map to the following concerns:
 ---
 
 #### Day 39 — Demo Marketplace Setup
-**Description:** Set up the `demo-store/` as a minimal React application representing an independent e-commerce platform. It has a product listing form (title, description, price, category, image upload) that submits to the Nexora API using its own registered platform API key. It displays the job status and assessment result after polling the job endpoint.
+**Description:** Set up the `demo-store/` as a minimal React application representing an independent e-commerce platform. It has a product listing form (title, description, price, category, image upload) that submits to the Image Similarity API using its own registered platform API key. It displays the job status and assessment result after polling the job endpoint.
 
 **Deliverable:** `demo-store/` React application with product submission form and assessment result display.
 
@@ -759,17 +826,34 @@ The five phases map to the following concerns:
 ---
 
 #### Day 48 — Security Audit & Hardening
-**Description:** Review the complete implementation against the security design in `docs/architecture.md` Section 11. Verify: no secrets in source code, rate limiting enforced, platform isolation enforced (a platform API key cannot retrieve another platform's data), moderator scope enforced, image upload validation applied, and no PII in intelligence records.
+**Description:** Review the complete implementation against the security design in `docs/architecture.md` Sections 11 and 14.6. Verify the following checklist items and document pass/fail for each:
 
-**Deliverable:** Security checklist in `docs/security-checklist.md` with pass/fail status for each item.
+Security checklist:
+- No secrets in source code (grep for hardcoded API keys, passwords, secrets)
+- Rate limiting enforced on all endpoints
+- Platform isolation: a platform API key cannot retrieve another platform's data
+- Moderator scope: JWT cannot access admin-only endpoints
+- Image upload validation: MIME via magic bytes, size limit, dimension limit enforced
+- No PII in intelligence records (direct DB query verification)
+- `ims_live_` raw API key not stored in `platform_credentials.hashed_key` column
+- `encrypted_webhook_secret` stores ciphertext, not plaintext (direct DB query)
+- Refresh token stored in HttpOnly cookie, not in DB (verify SimpleJWT blacklist config)
+- Webhook SSRF protection: private IP webhook URLs are rejected
+- Outbound webhooks are signed with `webhook_signing_secret`, not the inbound API key
+- FAISS index writes are single-writer only (verify `index_write` queue concurrency=1)
+
+Model management checklist:
+- `model_checksums.json` exists and contains SHA-256 for all weight files
+- Worker startup script verifies model weight checksums before accepting tasks
+- `ModelVersion.is_active` has exactly one `true` row
+
+**Deliverable:** `docs/security-checklist.md` with pass/fail status for each item. All failing items fixed before Day 49.
 
 **Acceptance criteria:**
-- Attempting to access another platform's listing with a valid API key returns `403`.
-- A moderator JWT cannot access `/api/v1/platforms/` (admin-only endpoint).
-- `GET /api/v1/intelligence/lookup/` returns no seller email or name in any response.
-- `nxk_live_` raw key is not stored in the `platform_credentials` table (confirmed by direct DB query).
+- All checklist items pass.
+- No high-severity issues remain open.
 
-**Dependencies:** Day 40 (complete system).
+**Documentation reference:** `docs/architecture.md` Sections 11, 14.6, 14.7.
 
 ---
 
@@ -793,7 +877,7 @@ The five phases map to the following concerns:
 **Deliverable:** Final demonstration recording or screenshot evidence. Signed-off repository with all documentation complete. Git tag `v1.0.0` applied.
 
 **Acceptance criteria:**
-- All five milestone gates passed.
+- All five milestone gates passed. (Note: "five" refers to the milestone gates, not the signal count — the system has six signals.)
 - Complete demonstration executes without errors.
 - All documentation is committed and consistent.
 - No unresolved TODOs in source files related to core functionality.

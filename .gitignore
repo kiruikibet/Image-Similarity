@@ -62,3 +62,16 @@ pnpm-debug.log*
 .vscode/
 .idea/
 *.swp
+
+# Model weights (HuggingFace / torchvision downloads)
+backend/fraud_engine/model_weights/
+*.safetensors
+
+# Evaluation artefacts (large or generated)
+evaluation/datasets/raw/
+evaluation/benchmarks/results.jsonl
+evaluation/benchmarks/plots/
+
+# Celery beat schedule
+celerybeat-schedule*
+celerybeat-schedule
