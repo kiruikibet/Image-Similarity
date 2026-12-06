@@ -1,0 +1,113 @@
+name: CI
+
+# Continuous Integration pipeline (docs/architecture.md §14.2).
+# Day 1 scaffold: jobs are present but conditional — they activate as the
+# corresponding code lands (backend from Day 3, frontend from Day 31).
+# No deployment step; deployment is manual (docs/architecture.md §14.3).
+
+on:
+  push:
+    branches: [main, "implementation/**", documentation]
+  pull_request:
+    branches: [main]
+
+jobs:
+  lint-backend:
+    name: Lint backend (ruff)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install ruff
+        run: pip install ruff
+      - name: Run ruff
+        run: ruff check backend/
+
+  test-backend:
+    name: Test backend (pytest)
+    runs-on: ubuntu-latest
+    # Activates once the Django project exists (Day 3).
+    if: hashFiles('backend/manage.py') != ''
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: imgsim
+          POSTGRES_PASSWORD: imgsim
+          POSTGRES_DB: imgsim
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U imgsim"
+          --health-interval 10s --health-timeout 5s --health-retries 5
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s --health-timeout 5s --health-retries 5
+    env:
+      DJANGO_SETTINGS_MODULE: config.settings.development
+      DATABASE_URL: postgres://imgsim:imgsim@localhost:5432/imgsim
+      CELERY_BROKER_URL: redis://localhost:6379/0
+      CELERY_RESULT_BACKEND: redis://localhost:6379/0
+      SECRET_KEY: ci-secret-key-not-for-production
+      API_KEY_HMAC_SECRET: ci-hmac-secret-not-for-production
+      FIELD_ENCRYPTION_KEY: ci-fernet-key-not-for-production-use-only
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: pip install -r backend/requirements/dev.txt
+      - name: Run tests
+        working-directory: backend
+        run: pytest -v --cov=. --cov-report=term-missing
+
+  lint-frontend:
+    name: Lint frontend (ESLint)
+    runs-on: ubuntu-latest
+    if: hashFiles('frontend/package.json') != ''
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: cd frontend && npm ci
+      - run: cd frontend && npm run lint
+
+  typecheck-frontend:
+    name: Typecheck frontend (tsc)
+    runs-on: ubuntu-latest
+    if: hashFiles('frontend/package.json') != ''
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: cd frontend && npm ci
+      - run: cd frontend && npm run typecheck
+
+  build-frontend:
+    name: Build frontend (Vite production)
+    runs-on: ubuntu-latest
+    if: hashFiles('frontend/package.json') != ''
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: cd frontend && npm ci
+      - run: cd frontend && npm run build
+
+  build-docker:
+    name: Verify Docker images build
+    runs-on: ubuntu-latest
+    # Activates once docker-compose.yml + Dockerfiles exist (Day 2).
+    if: hashFiles('docker-compose.yml') != ''
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build all images
+        run: docker compose build
