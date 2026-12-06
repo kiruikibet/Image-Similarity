@@ -49,7 +49,9 @@ services:
     build:
       context: ./backend
       args:
-        INSTALL_AI: "true"    # embedding extraction needs torch/transformers
+        # AI deps (~2 GB: torch/transformers) only needed once embedding code
+        # lands (Day 14+). Env-controlled so early builds stay light.
+        INSTALL_AI: ${WORKER_INSTALL_AI:-true}
     command: celery -A config worker -Q ai_processing,maintenance -c 4 --loglevel=info
     env_file: .env
     environment:
@@ -70,7 +72,7 @@ services:
     build:
       context: ./backend
       args:
-        INSTALL_AI: "true"
+        INSTALL_AI: ${WORKER_INSTALL_AI:-true}
     command: celery -A config worker -Q index_write -c 1 --loglevel=info
     env_file: .env
     environment:
@@ -133,21 +135,29 @@ services:
     restart: unless-stopped
 
   # Dev-only S3-compatible object store.
-  # MinIO upstream is archived (Feb 2026) — development-only, no patches.
-  # TODO: replace :latest with a pinned image digest (docs/architecture.md §2).
+  # MinIO upstream was archived (Feb 2026) and the Docker Hub repository is
+  # gone ("pull access denied"); SeaweedFS is the documented replacement
+  # (docs/architecture.md §2 — SeaweedFS/Garage were the candidates).
+  # Single-process S3 gateway; swap for AWS S3/R2 in production by changing
+  # MINIO_ENDPOINT + credentials only.
   object-store:
-    image: minio/minio:latest
-    command: server /data --console-address ":9001"
+    image: chrislusf/seaweedfs:3.80
+    # Image ENTRYPOINT is `weed`; the command starts with the subcommand.
+    command: >
+      server -dir=/data -volume.max=20 -master.volumeSizeLimitMB=2048
+      -master.defaultReplication=000 -filer -s3 -s3.port=8333
+      -s3.allowEmptyFolder -s3.config=/etc/seaweedfs/s3.json
     environment:
       MINIO_ROOT_USER: ${MINIO_ROOT_USER:-imgsim}
       MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-imgsim-secret}
     ports:
-      - "9000:9000"   # S3 API (MINIO_PUBLIC_ENDPOINT for browser URLs)
-      - "9001:9001"   # console
+      - "9000:8333"   # S3 API (MINIO_PUBLIC_ENDPOINT for browser URLs)
+      - "9333:9333"   # master dashboard (dev observability)
     volumes:
-      - minio_data:/data
+      - ./object-store/s3.json:/etc/seaweedfs/s3.json:ro
+      - objectstore_data:/data
     healthcheck:
-      test: ["CMD", "mc", "ready", "local"]
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 8333 || exit 1"]
       interval: 15s
       timeout: 5s
       retries: 5
@@ -156,6 +166,6 @@ services:
 volumes:
   postgres_data:
   redis_data:
-  minio_data:
-  faiss_index:      # shared: index-writer writes, workers/django read
+  objectstore_data:   # SeaweedFS data (replaces minio_data)
+  faiss_index:       # shared: index-writer writes, workers/django read
   celery_schedule:

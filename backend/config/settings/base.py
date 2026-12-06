@@ -163,7 +163,6 @@ STORAGES = {
             "access_key": os.environ.get("MINIO_ACCESS_KEY", "imgsim"),
             "secret_key": os.environ.get("MINIO_SECRET_KEY", ""),
             "bucket_name": MINIO_BUCKET_NAME,
-            "auto_create_bucket": True,
             # Pre-signed URLs must use the browser-reachable host.
             "custom_domain": MINIO_PUBLIC_ENDPOINT,
             "file_overwrite": False,
