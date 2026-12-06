@@ -10,7 +10,7 @@
 [![Celery](https://img.shields.io/badge/Celery-5.3+-brightgreen.svg)](https://docs.celeryq.dev/)
 [![License](https://img.shields.io/badge/License-Academic-lightgrey.svg)]()
 
-**Author:** Emmanuel Kibet (P01/0339/2023)  
+**Author:** Emmanuel Kibet   
 **Institution:** Mama Ngina University College | Department of Computer Science (SPAS / CIT)  
 **Classification:** Bachelor of Science in Computer Science — Final Year Project  
 **Target Duration:** 10 Weeks / 50 Working Days  
