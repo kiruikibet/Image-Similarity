@@ -1,0 +1,161 @@
+# Image Similarity — local development stack (docs/project-plan.md Day 2)
+# 8 services per docs/architecture.md §7.
+# Dev profile serves HTTP only; production TLS is terminated at the
+# deploy target (see docs/architecture.md §14.3).
+
+services:
+  # ---------- Web ----------
+  nginx:
+    image: nginx:1.27-alpine
+    ports:
+      - "80:80"
+      # - "443:443"  # enable in production once a certificate is mounted
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      django:
+        condition: service_healthy
+    restart: unless-stopped
+
+  django:
+    build:
+      context: ./backend
+      args:
+        INSTALL_AI: "false"   # HTTP layer runs no AI; workers build with true
+    command: python manage.py runserver 0.0.0.0:8000
+    # command: gunicorn config.wsgi --bind 0.0.0.0:8000 --workers 3 --timeout 60
+    env_file: .env
+    environment:
+      DJANGO_SETTINGS_MODULE: config.settings.development
+    expose:
+      - "8000"
+    volumes:
+      - ./backend:/app
+      - faiss_index:/data/faiss:ro   # read-only: HTTP layer never writes the index
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/v1/health/', timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # ---------- Background processing ----------
+  celery-worker:
+    build:
+      context: ./backend
+      args:
+        INSTALL_AI: "true"    # embedding extraction needs torch/transformers
+    command: celery -A config worker -Q ai_processing,maintenance -c 4 --loglevel=info
+    env_file: .env
+    environment:
+      DJANGO_SETTINGS_MODULE: config.settings.development
+    volumes:
+      - ./backend:/app
+      - faiss_index:/data/faiss
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # Single-writer FAISS service: concurrency 1, exclusive owner of
+  # faiss_resnet.bin mutations (docs/architecture.md §13.2).
+  celery-index-writer:
+    build:
+      context: ./backend
+      args:
+        INSTALL_AI: "true"
+    command: celery -A config worker -Q index_write -c 1 --loglevel=info
+    env_file: .env
+    environment:
+      DJANGO_SETTINGS_MODULE: config.settings.development
+    volumes:
+      - ./backend:/app
+      - faiss_index:/data/faiss
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  celery-beat:
+    build:
+      context: ./backend
+      args:
+        INSTALL_AI: "false"
+    command: celery -A config beat --loglevel=info -s /data/celery/celerybeat-schedule
+    env_file: .env
+    environment:
+      DJANGO_SETTINGS_MODULE: config.settings.development
+    volumes:
+      - ./backend:/app
+      - celery_schedule:/data/celery
+    depends_on:
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # ---------- Data ----------
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-imgsim}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-imgsim}
+      POSTGRES_DB: ${POSTGRES_DB:-imgsim}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-imgsim}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    # AOF persistence: survived broker restarts requeue in-flight tasks
+    # (task_acks_late=True, docs/architecture.md §8.7)
+    command: redis-server --appendonly yes
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  # Dev-only S3-compatible object store.
+  # MinIO upstream is archived (Feb 2026) — development-only, no patches.
+  # TODO: replace :latest with a pinned image digest (docs/architecture.md §2).
+  object-store:
+    image: minio/minio:latest
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-imgsim}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-imgsim-secret}
+    ports:
+      - "9000:9000"   # S3 API (MINIO_PUBLIC_ENDPOINT for browser URLs)
+      - "9001:9001"   # console
+    volumes:
+      - minio_data:/data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
+  redis_data:
+  minio_data:
+  faiss_index:      # shared: index-writer writes, workers/django read
+  celery_schedule:

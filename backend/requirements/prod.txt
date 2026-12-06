@@ -1,0 +1,2 @@
+# Production. AI workers build from base.txt + ai.txt with INSTALL_AI=true.
+-r base.txt

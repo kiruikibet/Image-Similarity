@@ -1,0 +1,8 @@
+# Development / CI. Deliberately excludes ai.txt so CI does not pull torch;
+# AI tests run inside the worker container (docs/architecture.md §14.1).
+
+-r base.txt
+pytest>=8.0
+pytest-django>=4.8
+pytest-cov>=4.1
+ruff>=0.4

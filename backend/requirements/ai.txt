@@ -1,0 +1,12 @@
+# AI / CV dependencies — worker builds only (Dockerfile INSTALL_AI=true).
+# torch CPU build keeps the image ~2 GB instead of pulling CUDA layers.
+
+torch>=2.2
+torchvision>=0.17
+transformers>=4.40
+faiss-cpu>=1.7.4
+opencv-python-headless>=4.9
+Pillow>=10.3
+ImageHash>=4.3
+numpy>=1.26
+scikit-learn>=1.4

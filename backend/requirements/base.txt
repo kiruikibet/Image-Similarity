@@ -1,0 +1,19 @@
+# Core dependencies (no AI — see ai.txt).
+# Version notes (docs/architecture.md §2): these are floors, not verified
+# pins. Pin exact tested versions after the Day 1-3 CI run confirms which
+# releases declare Django 6 support; Django 5.2 LTS is the documented fallback.
+
+Django>=5.2,<7.0
+djangorestframework>=3.15
+djangorestframework-simplejwt>=5.3
+django-cors-headers>=4.4
+psycopg[binary]>=3.1
+dj-database-url>=2.1
+celery[redis]>=5.3
+redis>=5.0
+django-storages>=1.14
+boto3>=1.34
+python-magic>=0.4.27
+cryptography>=42.0
+gunicorn>=21.2
+python-dotenv>=1.0
