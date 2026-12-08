@@ -29,7 +29,6 @@ jobs:
     name: Test backend (pytest)
     runs-on: ubuntu-latest
     # Activates once the Django project exists (Day 3).
-    if: hashFiles('backend/manage.py') != ''
     services:
       postgres:
         image: postgres:16-alpine
@@ -69,7 +68,6 @@ jobs:
   lint-frontend:
     name: Lint frontend (ESLint)
     runs-on: ubuntu-latest
-    if: hashFiles('frontend/package.json') != ''
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -81,7 +79,6 @@ jobs:
   typecheck-frontend:
     name: Typecheck frontend (tsc)
     runs-on: ubuntu-latest
-    if: hashFiles('frontend/package.json') != ''
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -93,7 +90,6 @@ jobs:
   build-frontend:
     name: Build frontend (Vite production)
     runs-on: ubuntu-latest
-    if: hashFiles('frontend/package.json') != ''
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -106,7 +102,7 @@ jobs:
     name: Verify Docker images build
     runs-on: ubuntu-latest
     # Activates once docker-compose.yml + Dockerfiles exist (Day 2).
-    if: hashFiles('docker-compose.yml') != ''
+
     steps:
       - uses: actions/checkout@v4
       - name: Build all images
