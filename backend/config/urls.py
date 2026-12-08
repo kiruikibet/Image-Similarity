@@ -1,7 +1,10 @@
-"""Root URL configuration (docs/project-plan.md Day 3).
+"""Root URL configuration.
 
-Only the admin and a health placeholder are wired on Day 3; the /api/v1/
-routes land with the platform and listing endpoints (Days 5+).
+Grows with the project:
+  Day 3  — admin + health stub
+  Day 4  — /api/v1/auth/
+  Day 5  — /api/v1/platforms/
+  Day 9+ — /api/v1/listings/, /api/v1/jobs/, etc.
 """
 from django.contrib import admin
 from django.http import JsonResponse
@@ -14,8 +17,9 @@ def health(request):
 
 urlpatterns = [
     path("admin/", admin.site.urls),
-    # Liveness stub; the real /api/v1/health/ arrives with the
-    # platforms app (Day 5+). Registered under api/ so NGINX's health
-    # location matches from day one.
     path("api/v1/health/", health),
+    # Authentication (Day 4)
+    path("api/v1/auth/", include("accounts.urls")),
+    # Platform management (Day 5)
+    path("api/v1/", include("platforms.urls")),
 ]

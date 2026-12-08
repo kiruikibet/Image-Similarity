@@ -91,14 +91,16 @@ DATABASES = {
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
 # ------------------------------------------------------------------ auth
-# TODO Day 4: set AUTH_USER_MODEL = "accounts.CustomUser" once the custom
-# user model exists. Must be set before the first `manage.py migrate`.
+# CustomUser must be declared before the first `migrate` run.
+# This is set here on Day 4; the initial migration must be generated fresh.
+AUTH_USER_MODEL = "accounts.CustomUser"
 
 PASSWORD_HASHERS = ["django.contrib.auth.hashers.PBKDF2PasswordHasher"]
 
 # ------------------------------------------------------------------ DRF / JWT
 REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": [
+        "platforms.authentication.PlatformAPIKeyAuthentication",
         "rest_framework_simplejwt.authentication.JWTAuthentication",
     ],
     "DEFAULT_PERMISSION_CLASSES": ["rest_framework.permissions.IsAuthenticated"],
@@ -188,9 +190,8 @@ CORS_ALLOWED_ORIGINS = [
         "CORS_TRUSTED_ORIGINS", "http://localhost:5173,http://localhost"
     ).split(",") if o.strip()
 ]
+COOKIE_SECURE = os.environ.get("COOKIE_SECURE", "False").lower() == "true"
 CORS_ALLOW_CREDENTIALS = True
-
-# ------------------------------------------------------------------ i18n
 LANGUAGE_CODE = "en-us"
 TIME_ZONE = "UTC"
 USE_I18N = True
