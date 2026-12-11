@@ -48,7 +48,7 @@ class Seller(UUIDModel):
                 name="uq_seller_platform_account_ref",
             ),
             models.CheckConstraint(
-                check=models.Q(trust_score__gte=0) & models.Q(trust_score__lte=1),
+                condition=models.Q(trust_score__gte=0) & models.Q(trust_score__lte=1),
                 name="chk_seller_trust_score_range",
             ),
         ]
@@ -109,7 +109,7 @@ class Listing(UUIDModel):
                 name="uq_listing_seller_external_id",
             ),
             models.CheckConstraint(
-                check=models.Q(price__gt=0),
+                condition=models.Q(price__gt=0),
                 name="chk_listing_price_positive",
             ),
         ]
